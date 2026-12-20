@@ -72,9 +72,16 @@ async function ghFetch(ctx: Ctx, url: string): Promise<{ data: any; link: string
       const retryAfter = Number(res.headers.get('retry-after') ?? NaN);
       if (remaining === '0') {
         const reset = num('x-ratelimit-reset');
+        const isSearch = url.includes('/search/');
+        // The Search API window is one minute: wait for it once instead of degrading the whole dataset.
+        const waitMs = reset ? reset * 1000 - Date.now() + 1000 : Infinity;
+        if (isSearch && attempt < 1 && waitMs <= 65_000) {
+          await sleep(Math.max(0, waitMs));
+          continue;
+        }
         const when = reset ? new Date(reset * 1000).toISOString() : 'unknown';
         throw new ApiError(
-          `GitHub rate limit exhausted (${res.headers.get('x-ratelimit-limit')}/hr${ctx.token ? '' : ', unauthenticated'}). Resets at ${when}.`,
+          `GitHub rate limit exhausted (${res.headers.get('x-ratelimit-limit')}/${isSearch ? 'min' : 'hr'}${ctx.token ? '' : ', unauthenticated'}). Resets at ${when}.`,
           429,
           'rate_limit',
           reset ? reset * 1000 : null,
