@@ -1,0 +1,70 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Triage Engine Architecture</title>
+<style>body{font-family:system-ui;background:#fff;color:#111;max-width:1200px;margin:24px auto;padding:0 16px}h2{margin-top:40px}</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script></head><body>
+<h1>OSS Friction &amp; Triage Engine: Architecture</h1>
+<h2>System diagram</h2><pre class="mermaid">flowchart TD
+    subgraph UI["Browser: Operator Control Plane (app/page.tsx)"]
+        A1["Repo picker<br/>3 preloaded + owner/repo input"]
+        A2["Settings<br/>webhook URL · optional GitHub token"]
+        A3["Threshold panel<br/>live sliders"]
+        Q["Queues<br/>High · Medium · Low/Noise · Snoozed · Resolved"]
+        ACT{"Operator action"}
+    end
+
+    subgraph SENSE["1 · SENSE: GET /api/analyze (lib/ingest.ts)"]
+        S1["GitHub REST<br/>/repos · /pulls?state=all · /issues?state=all · /releases"]
+        S1b["GitHub Search (authenticated)<br/>merged PRs in 3 time buckets · bot-excluded issues · exact merged counts"]
+        S1c["Reply verification<br/>/issues/:n/comments · /pulls/:n/reviews"]
+        S2["deps.dev v3alpha<br/>project (stars, forks, Scorecard)<br/>:packageversions → /systems/:sys/packages/:pkg"]
+        S3["Normalize (lib/normalize.ts)<br/>pagination · rate limits · bot filter<br/>PR/issue split · timestamp validation"]
+        C[("In-memory cache<br/>10 min, stale-on-error")]
+    end
+
+    subgraph ENGINE["2–4 · DETECT → DECIDE → DRAFT (lib/engine.ts, pure, client-side)"]
+        D1[Maintainer Bottleneck]
+        D2[Silent Contributor Churn]
+        D3[Post-Release Regression]
+        D4[Supply-chain Health]
+        SC["Score 0–100 + routing<br/>math shown line by line"]
+        DR["Draft templates<br/>Slack nudge · contributor comment · escalation brief"]
+    end
+
+    subgraph DISPATCH["5 · HUMAN-IN-THE-LOOP: POST /api/dispatch"]
+        W1["Validate URL: https only, no credentials,<br/>DNS resolves to public IPs only"]
+        W2["Webhook target<br/>webhook.site / Slack / any HTTPS endpoint"]
+    end
+
+    ST[("Item state + audit log<br/>localStorage, stable item IDs")]
+
+    A1 --> S1 & S2
+    A2 -. x-github-token .-> S1
+    S1 --> S3
+    S1b --> S3
+    S1c --> S3
+    S2 --> S3
+    S3 <--> C
+    S3 -- normalized RepoDataset JSON --> D1 & D2 & D3 & D4
+    A3 -- thresholds --> D1 & D2 & D3 & D4
+    D1 & D2 & D3 & D4 --> SC --> DR --> Q
+    Q --> ACT
+    ACT -- Edit draft --> Q
+    ACT -- "Approve & Send" --> W1 --> W2
+    W2 -- HTTP status --> ST
+    ACT -- "Snooze 24h / 7d" --> ST
+    ACT -- "Override: re-prioritise / dismiss" --> ST
+    ST --> Q
+</pre>
+<h2>Workflow &amp; control design</h2><pre class="mermaid">flowchart LR
+    R[Raw events] --> F{Automated filtering}
+    F -- "bots, PRs-in-issues, bad timestamps" --> X[Dropped, counted in Data health]
+    F -- "unverified reply status" --> U[Never fires]
+    F -- "rule not fired" --> N[Low / Noise: visible, explainable]
+    F -- "rule fired" --> S[Scored, routed, drafted]
+    S --> H{{Mandatory human approval}}
+    N --> H
+    H -- "Approve & Send" --> W[POST webhook → Resolved: sent]
+    H -- Snooze --> Z[Hidden until expiry]
+    H -- "Override priority" --> S
+    H -- "Dismiss as false positive" --> D[Resolved: dismissed + reason]
+</pre>
+<script>mermaid.initialize({startOnLoad:true,flowchart:{htmlLabels:true}});</script></body></html>

@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Triage Engine HLD</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f6f7f9; --line: #d9dde4; --line-strong: #b9c0cc;
+    --text: #121620; --text-2: #394150; --muted: #5f6878;
+    --accent: #3451d1; --accent-soft: #eaeefd;
+    --zone-client: #eef2ff; --zone-server: #effaf4; --zone-ext: #fff6ea;
+    --zone-client-line: #c7d0fb; --zone-server-line: #bfe3cf; --zone-ext-line: #f1d5a8;
+    --gate: #a24a00; --gate-bg: #fff4e5; --ok: #08703f; --ok-bg: #eaf7f0; --high: #c4321f;
+    --arrow: #4a5466;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0c0f15; --panel: #131720; --panel-2: #181d28; --line: #2a3242; --line-strong: #3b4558;
+      --text: #e7eaf0; --text-2: #c2c8d3; --muted: #949eae;
+      --accent: #8196ff; --accent-soft: #1c2444;
+      --zone-client: #141a2e; --zone-server: #10201a; --zone-ext: #231b10;
+      --zone-client-line: #2c3763; --zone-server-line: #1f4a33; --zone-ext-line: #574017;
+      --gate: #f6b660; --gate-bg: #2a1f10; --ok: #6fdca3; --ok-bg: #0f2519; --high: #ff8d7e;
+      --arrow: #a3acbb;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 26px; letter-spacing: -0.015em; margin: 0 0 6px; }
+  .lede { color: var(--text-2); margin: 0 0 28px; max-width: 75ch; }
+  h2 { font-size: 18px; margin: 40px 0 6px; letter-spacing: -0.01em; }
+  h2 + p { color: var(--muted); margin: 0 0 14px; max-width: 75ch; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; box-shadow: 0 1px 2px rgba(17,24,39,.05); }
+  .scroll { overflow-x: auto; }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { fill: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  svg .t-zone { font-size: 14px; font-weight: 700; }
+  svg .t-sub { font-size: 12px; fill: var(--muted); }
+  svg .t-box { font-size: 13.5px; font-weight: 650; }
+  svg .t-item { font-size: 12.5px; fill: var(--text-2); }
+  svg .t-code { font-size: 12px; fill: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  svg .t-arrow { font-size: 12px; fill: var(--text-2); font-weight: 600; paint-order: stroke; stroke: var(--panel); stroke-width: 5px; stroke-linejoin: round; }
+  svg .t-num { font-size: 11.5px; font-weight: 700; fill: #fff; }
+  .z-client { fill: var(--zone-client); stroke: var(--zone-client-line); }
+  .z-server { fill: var(--zone-server); stroke: var(--zone-server-line); }
+  .z-ext { fill: var(--zone-ext); stroke: var(--zone-ext-line); }
+  .box { fill: var(--panel); stroke: var(--line-strong); }
+  .box-gate { fill: var(--gate-bg); stroke: var(--gate); }
+  .chip { fill: var(--accent-soft); stroke: none; }
+  .ln { stroke: var(--arrow); stroke-width: 1.6; fill: none; }
+  .ln-dash { stroke-dasharray: 5 4; }
+  .ln-gate { stroke: var(--gate); stroke-width: 2; }
+  .num { fill: var(--accent); }
+  .num-gate { fill: var(--gate); }
+  .label-bg { fill: var(--bg); }
+
+  ol.flow { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; counter-reset: s; }
+  ol.flow li { display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 12px; align-items: start; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  ol.flow li::before { counter-increment: s; content: counter(s); width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 13px; display: grid; place-items: center; }
+  ol.flow li.gate { border-color: var(--gate); background: var(--gate-bg); }
+  ol.flow li.gate::before { background: var(--gate); }
+  ol.flow b { display: block; }
+  ol.flow span { color: var(--text-2); font-size: 14px; }
+  .where { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; color: var(--muted); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 9px 12px; border-top: 1px solid var(--line); vertical-align: top; }
+  thead th { border-top: none; background: var(--panel-2); font-size: 12.5px; color: var(--muted); font-weight: 600; }
+  td code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; margin: 12px 0 0; font-size: 13px; color: var(--text-2); }
+  .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -2px; margin-right: 6px; border: 1px solid; }
+  @media (max-width: 640px) { h1 { font-size: 22px; } .card { padding: 10px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>OSS Friction &amp; Triage Engine: high-level design</h1>
+  <p class="lede">How a repository goes from live GitHub data to a human-approved webhook. The browser runs the rule engine; the server only fetches, cleans, caches and relays. Nothing leaves the system until an operator clicks <b>Approve &amp; Send</b>.</p>
+
+  <h2>1. System architecture</h2>
+  <p>Three zones: the operator's browser, the app's own API routes, and the external services. Numbers follow the request order.</p>
+  <div class="card scroll">
+    <svg viewBox="0 0 1200 730" role="img" aria-labelledby="hld-title">
+      <title id="hld-title">System architecture: browser client, Next.js API routes, external APIs and webhook targets</title>
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--arrow)"/></marker>
+        <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--gate)"/></marker>
+      </defs>
+
+      <!-- Zones -->
+      <rect x="20" y="62" width="452" height="640" rx="14" class="z-client" stroke-width="1.5"/>
+      <text x="40" y="86" class="t-zone">Browser</text><text x="104" y="86" class="t-sub">Next.js client · app/page.tsx</text>
+
+      <rect x="508" y="62" width="340" height="640" rx="14" class="z-server" stroke-width="1.5"/>
+      <text x="528" y="86" class="t-zone">App server</text><text x="612" y="86" class="t-sub">Next.js API routes · Vercel / Netlify</text>
+
+      <rect x="884" y="62" width="296" height="640" rx="14" class="z-ext" stroke-width="1.5"/>
+      <text x="904" y="86" class="t-zone">External services</text>
+
+      <!-- Operator (drawn after zones so it sits on top) -->
+      <rect x="300" y="8" width="150" height="36" rx="18" class="box-gate" stroke-width="1.5"/>
+      <g transform="translate(316,15) scale(0.92)" fill="none" stroke="var(--gate)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM16 11l2 2 4-4"/></g>
+      <text x="346" y="31" class="t-box" style="fill:var(--gate)">Operator</text>
+      <text x="462" y="31" class="t-sub">inspects · tunes thresholds · edits drafts · approves</text>
+      <line x1="400" y1="44" x2="400" y2="98" class="ln ln-gate" marker-end="url(#ahg)"/>
+
+      <!-- Browser: control plane -->
+      <rect x="40" y="100" width="412" height="160" rx="10" class="box"/>
+      <text x="56" y="124" class="t-box">Operator control plane</text>
+      <text x="56" y="142" class="t-code">components/ · SignalCard · ThresholdPanel · DataHealth</text>
+      <text x="56" y="166" class="t-item">• Repo cards + "owner/repo" Analyze box</text>
+      <text x="56" y="186" class="t-item">• Settings: webhook URL, optional GitHub token</text>
+      <text x="56" y="206" class="t-item">• Threshold sliders (live)</text>
+      <text x="56" y="226" class="t-item">• Queues: High · Medium · Low · Snoozed · Resolved</text>
+      <text x="56" y="246" class="t-item">• Signal cards: why · math · evidence · draft · decision</text>
+
+      <!-- Browser: engine -->
+      <rect x="40" y="318" width="412" height="170" rx="10" class="box"/>
+      <text x="56" y="342" class="t-box">Rule engine (pure, deterministic)</text>
+      <text x="56" y="360" class="t-code">lib/engine.ts</text>
+      <rect x="56" y="374" width="116" height="96" rx="8" class="chip"/>
+      <text x="68" y="396" class="t-box" style="font-size:13px">Detect</text>
+      <text x="68" y="416" class="t-item">churn</text>
+      <text x="68" y="433" class="t-item">bottleneck</text>
+      <text x="68" y="450" class="t-item">regression</text>
+      <text x="68" y="467" class="t-item">supply chain</text>
+      <line x1="172" y1="422" x2="186" y2="422" class="ln" marker-end="url(#ah)"/>
+      <rect x="188" y="374" width="116" height="96" rx="8" class="chip"/>
+      <text x="200" y="396" class="t-box" style="font-size:13px">Decide</text>
+      <text x="200" y="416" class="t-item">score 0–100</text>
+      <text x="200" y="433" class="t-item">math lines</text>
+      <text x="200" y="450" class="t-item">route H / M / L</text>
+      <line x1="304" y1="422" x2="318" y2="422" class="ln" marker-end="url(#ah)"/>
+      <rect x="320" y="374" width="116" height="96" rx="8" class="chip"/>
+      <text x="332" y="396" class="t-box" style="font-size:13px">Draft</text>
+      <text x="332" y="416" class="t-item">Slack nudge</text>
+      <text x="332" y="433" class="t-item">GitHub comment</text>
+      <text x="332" y="450" class="t-item">escalation brief</text>
+
+      <!-- control plane <-> engine -->
+      <line x1="120" y1="260" x2="120" y2="316" class="ln" marker-end="url(#ah)"/>
+      <circle cx="120" cy="288" r="10" class="num"/><text x="116" y="292" class="t-num">4</text>
+      <text x="136" y="292" class="t-sub">thresholds</text>
+      <line x1="360" y1="318" x2="360" y2="262" class="ln" marker-end="url(#ah)"/>
+      <circle cx="360" cy="288" r="10" class="num"/><text x="356" y="292" class="t-num">5</text>
+      <text x="250" y="292" class="t-sub">signals → queues</text>
+
+      <!-- Browser: storage -->
+      <rect x="40" y="560" width="412" height="122" rx="10" class="box"/>
+      <text x="56" y="584" class="t-box">Browser storage</text>
+      <text x="166" y="584" class="t-code">localStorage</text>
+      <text x="56" y="608" class="t-item">• repos · thresholds · webhook URL · token</text>
+      <text x="56" y="628" class="t-item">• item state: sent · snoozed · dismissed · overrides</text>
+      <text x="56" y="648" class="t-item">• edited drafts · operator audit log</text>
+      <text x="56" y="668" class="t-sub">per browser; not shared between operators</text>
+      <path d="M30 200 H24 V620 H38" class="ln ln-dash" marker-end="url(#ah)"/>
+      <text x="40" y="550" class="t-sub">snooze · override · edits are saved here</text>
+
+      <!-- Server: analyze -->
+      <rect x="528" y="100" width="300" height="300" rx="10" class="box"/>
+      <text x="544" y="124" class="t-box">GET /api/analyze?repo=</text>
+      <text x="544" y="142" class="t-code">app/api/analyze/route.ts</text>
+      <rect x="544" y="154" width="268" height="78" rx="8" class="chip"/>
+      <text x="556" y="174" class="t-box" style="font-size:13px">Ingest</text><text x="606" y="174" class="t-code">lib/ingest.ts</text>
+      <text x="556" y="194" class="t-item">pagination · rate limits · retries</text>
+      <text x="556" y="212" class="t-item">search buckets · reply checks</text>
+      <rect x="544" y="242" width="268" height="78" rx="8" class="chip"/>
+      <text x="556" y="262" class="t-box" style="font-size:13px">Normalize</text><text x="632" y="262" class="t-code">lib/normalize.ts</text>
+      <text x="556" y="282" class="t-item">drop bots · split PRs from issues</text>
+      <text x="556" y="300" class="t-item">bad timestamps · bug classifier</text>
+      <rect x="544" y="330" width="268" height="56" rx="8" class="chip"/>
+      <text x="556" y="352" class="t-box" style="font-size:13px">Cache</text>
+      <text x="556" y="372" class="t-item">10 min per repo · stale on error</text>
+
+      <!-- Server: dispatch -->
+      <rect x="528" y="470" width="300" height="150" rx="10" class="box-gate" stroke-width="1.5"/>
+      <text x="544" y="494" class="t-box">POST /api/dispatch</text>
+      <text x="544" y="512" class="t-code">route.ts · lib/dispatch.ts</text>
+      <text x="544" y="536" class="t-item">• https only, no credentials in URL</text>
+      <text x="544" y="556" class="t-item">• DNS must resolve to public IPs</text>
+      <text x="544" y="576" class="t-item">• no redirects · 10 s timeout</text>
+      <text x="544" y="596" class="t-item">• Slack gets {text}; others full JSON</text>
+
+      <rect x="528" y="636" width="300" height="46" rx="10" class="box"/>
+      <text x="544" y="664" class="t-item">Env: <tspan class="t-code">GITHUB_TOKEN</tspan> (no scopes)</text>
+
+      <!-- External -->
+      <rect x="904" y="100" width="256" height="104" rx="10" class="box"/>
+      <text x="920" y="124" class="t-box">GitHub REST API</text>
+      <text x="920" y="146" class="t-item">/repos · /pulls · /issues</text>
+      <text x="920" y="166" class="t-item">/releases</text>
+      <text x="920" y="186" class="t-item">comments · reviews (reply check)</text>
+
+      <rect x="904" y="218" width="256" height="84" rx="10" class="box"/>
+      <text x="920" y="242" class="t-box">GitHub Search API</text>
+      <text x="920" y="264" class="t-item">merged PRs in 3 time buckets</text>
+      <text x="920" y="284" class="t-item">issues · exact merged counts</text>
+
+      <rect x="904" y="316" width="256" height="84" rx="10" class="box"/>
+      <text x="920" y="340" class="t-box">deps.dev v3alpha</text>
+      <text x="920" y="362" class="t-item">project: stars, OpenSSF Scorecard</text>
+      <text x="920" y="382" class="t-item">package versions (release fallback)</text>
+
+      <rect x="904" y="470" width="256" height="110" rx="10" class="box-gate" stroke-width="1.5"/>
+      <text x="920" y="494" class="t-box">Webhook target</text>
+      <text x="920" y="516" class="t-item">webhook.site · Slack incoming</text>
+      <text x="920" y="536" class="t-item">webhook · any HTTPS endpoint</text>
+      <text x="920" y="560" class="t-sub">receives only approved items</text>
+
+      <!-- 1: browser -> analyze -->
+      <line x1="452" y1="130" x2="526" y2="130" class="ln" marker-end="url(#ah)"/>
+      <circle cx="476" cy="118" r="10" class="num"/><text x="472" y="122" class="t-num">1</text>
+      <text x="456" y="148" class="t-sub">GET + token</text>
+
+      <!-- 2: analyze -> externals -->
+      <line x1="828" y1="150" x2="902" y2="150" class="ln" marker-end="url(#ah)"/>
+      <line x1="828" y1="200" x2="902" y2="258" class="ln" marker-end="url(#ah)"/>
+      <line x1="828" y1="240" x2="902" y2="356" class="ln" marker-end="url(#ah)"/>
+      <circle cx="856" cy="136" r="10" class="num"/><text x="852" y="140" class="t-num">2</text>
+
+      <!-- 3: dataset back to engine -->
+      <path d="M528 380 H492 V400 H454" class="ln" marker-end="url(#ah)"/>
+      <circle cx="492" cy="414" r="10" class="num"/><text x="488" y="418" class="t-num">3</text>
+      <text x="536" y="424" class="t-sub">3 · returns RepoDataset JSON to the browser</text>
+
+      <!-- 6: approve -> dispatch -->
+      <path d="M452 240 H480 V520 H526" class="ln ln-gate" marker-end="url(#ahg)"/>
+      <circle cx="480" cy="500" r="10" class="num-gate"/><text x="476" y="504" class="t-num">6</text>
+      <text x="380" y="530" class="t-arrow" style="fill:var(--gate)">Approve &amp; Send</text>
+
+      <!-- 7: dispatch -> webhook -->
+      <line x1="828" y1="520" x2="902" y2="520" class="ln ln-gate" marker-end="url(#ahg)"/>
+      <circle cx="856" cy="506" r="10" class="num-gate"/><text x="852" y="510" class="t-num">7</text>
+      <text x="836" y="540" class="t-sub">POST</text>
+
+      <!-- 8: status back -->
+      <path d="M902 560 H860 V600 H830" class="ln ln-dash" marker-end="url(#ah)"/>
+      <path d="M528 600 H498 V640 H454" class="ln ln-dash" marker-end="url(#ah)"/>
+      <circle cx="498" cy="616" r="10" class="num"/><text x="494" y="620" class="t-num">8</text>
+      <text x="462" y="662" class="t-sub" text-anchor="end"></text>
+      <text x="540" y="712" class="t-sub">8 · HTTP status → item becomes "Resolved: sent", audit log entry saved</text>
+    </svg>
+    <div class="legend">
+      <span><i style="background:var(--zone-client);border-color:var(--zone-client-line)"></i>Runs in the browser</span>
+      <span><i style="background:var(--zone-server);border-color:var(--zone-server-line)"></i>Runs on the app server</span>
+      <span><i style="background:var(--zone-ext);border-color:var(--zone-ext-line)"></i>Third-party service</span>
+      <span><i style="background:var(--gate-bg);border-color:var(--gate)"></i>Human-gated outbound path</span>
+    </div>
+  </div>
+
+  <h2>2. End-to-end flow</h2>
+  <p>The same eight steps as the numbers above, in plain words.</p>
+  <ol class="flow">
+    <li><div><b>Load</b><span>The page asks the server for each repository: <span class="where">GET /api/analyze?repo=owner/name</span>, sending the operator's GitHub token if one is set in Settings.</span></div></li>
+    <li><div><b>Sense</b><span>If the repo isn't cached (10 min), the server calls GitHub REST (repo, PRs, issues, releases), GitHub Search (time-bucketed merged PRs, issues, contributors' merged counts), reply checks (comments and reviews) and deps.dev (Scorecard, package versions). Pagination, rate limits and retries are handled here. <span class="where">lib/ingest.ts</span></span></div></li>
+    <li><div><b>Normalize &amp; return</b><span>Bots are dropped, PRs are split out of the issues list, records with bad timestamps are skipped, bugs are classified and maintainer replies are marked. The result is one <span class="where">RepoDataset</span> JSON sent to the browser. <span class="where">lib/normalize.ts</span></span></div></li>
+    <li><div><b>Detect</b><span>In the browser, four pure rules run on the dataset with the current thresholds: contributor churn, maintainer bottleneck, post-release regression, supply-chain health. <span class="where">lib/engine.ts</span></span></div></li>
+    <li><div><b>Decide &amp; draft</b><span>Each signal gets a 0–100 score with its math written out, is routed to High, Medium or Low (rules that didn't fire always go to Low), and gets ready-to-send drafts filled with exact numbers, dates and links.</span></div></li>
+    <li class="gate"><div><b>Human gate</b><span>The operator reads why the rule fired, moves sliders (steps 4–5 re-run instantly, with no refetch), edits the draft, then chooses Approve &amp; Send, Snooze, Move to another priority, or Dismiss. Nothing is sent automatically.</span></div></li>
+    <li class="gate"><div><b>Dispatch</b><span>Approve posts to <span class="where">/api/dispatch</span>, which validates the webhook URL (https, no credentials, public IPs only, no redirects) and POSTs the message: <span class="where">{text}</span> for Slack, the full JSON payload with metrics for anything else.</span></div></li>
+    <li><div><b>Record</b><span>The HTTP status comes back. On 2xx the item moves to Resolved: sent; on failure it stays in its queue with the error shown. Every action is written to the audit log and saved in the browser's localStorage.</span></div></li>
+  </ol>
+
+  <h2>3. Life of a queue item</h2>
+  <p>What each operator action does to an item. Item IDs are stable (<span class="where">repo:type:key</span>), so decisions survive refreshes and threshold changes.</p>
+  <div class="card scroll">
+    <svg viewBox="0 0 960 300" role="img" aria-labelledby="sm-title">
+      <title id="sm-title">Item states: in queue, sent, snoozed, dismissed</title>
+      <defs>
+        <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--arrow)"/></marker>
+        <marker id="ahg2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--gate)"/></marker>
+      </defs>
+      <rect x="20" y="96" width="300" height="88" rx="12" class="box" stroke-width="1.5"/>
+      <text x="40" y="126" class="t-box">In queue</text>
+      <text x="40" y="148" class="t-item">High · Medium · Low (by score)</text>
+      <text x="40" y="168" class="t-sub">rules re-run on every threshold change</text>
+
+      <path d="M90 184 C 90 246, 250 246, 250 186" class="ln" marker-end="url(#ah2)"/>
+      <text x="40" y="262" class="t-sub">Edit draft · Move to High / Medium / Low · failed send</text>
+      <text x="40" y="280" class="t-sub">(stays in a queue)</text>
+
+      <rect x="660" y="20" width="280" height="62" rx="12" class="box-gate" stroke-width="1.5"/>
+      <text x="680" y="46" class="t-box">Resolved: sent</text>
+      <text x="680" y="66" class="t-item">delivery status shown on the item</text>
+
+      <rect x="660" y="118" width="280" height="62" rx="12" class="box"/>
+      <text x="680" y="144" class="t-box">Snoozed</text>
+      <text x="680" y="164" class="t-item">hidden until 24h / 7d expiry</text>
+
+      <rect x="660" y="216" width="280" height="62" rx="12" class="box"/>
+      <text x="680" y="242" class="t-box">Resolved: dismissed</text>
+      <text x="680" y="262" class="t-item">false positive, with optional reason</text>
+
+      <line x1="320" y1="112" x2="656" y2="52" class="ln ln-gate" marker-end="url(#ahg2)"/>
+      <text x="372" y="64" class="t-arrow" style="fill:var(--gate)">Approve &amp; Send → HTTP 2xx</text>
+      <line x1="320" y1="140" x2="656" y2="148" class="ln" marker-end="url(#ah2)"/>
+      <text x="430" y="134" class="t-arrow">Snooze 24h / 7d</text>
+      <line x1="320" y1="168" x2="656" y2="246" class="ln" marker-end="url(#ah2)"/>
+      <text x="452" y="264" class="t-arrow">Dismiss as false positive</text>
+
+      <text x="500" y="296" class="t-sub">Snooze expiry or Reopen returns the item to its queue.</text>
+    </svg>
+  </div>
+
+  <h2>4. Where each part lives</h2>
+  <p>The assignment's five stages mapped to code.</p>
+  <table>
+    <thead><tr><th>Stage</th><th>What happens</th><th>Runs in</th><th>Files</th></tr></thead>
+    <tbody>
+      <tr><td><b>1 · Sense</b></td><td>Fetch GitHub + deps.dev; paginate, handle rate limits, retry; drop bots; split PRs from issues; skip bad timestamps; cache</td><td>Server</td><td><code>app/api/analyze/route.ts</code><br><code>lib/ingest.ts</code> · <code>lib/normalize.ts</code></td></tr>
+      <tr><td><b>2 · Detect</b></td><td>Churn, bottleneck, regression and supply-chain rules against live thresholds</td><td>Browser</td><td><code>lib/engine.ts</code></td></tr>
+      <tr><td><b>3 · Decide</b></td><td>Score 0–100 with written math; route to High / Medium / Low</td><td>Browser</td><td><code>lib/engine.ts</code></td></tr>
+      <tr><td><b>4 · Draft</b></td><td>Slack nudge, contributor comment, escalation brief with exact metrics and links</td><td>Browser</td><td><code>lib/engine.ts</code></td></tr>
+      <tr><td><b>5 · Human-in-the-loop</b></td><td>Inspect, tune, edit, Approve / Snooze / Override; validated webhook relay; audit log</td><td>Browser + server</td><td><code>app/page.tsx</code> · <code>components/*</code><br><code>app/api/dispatch/route.ts</code> · <code>lib/dispatch.ts</code></td></tr>
+      <tr><td>Shared</td><td>Types for datasets, thresholds, signals and item state</td><td>Both</td><td><code>lib/types.ts</code></td></tr>
+    </tbody>
+  </table>
+</div>
+</body>
+</html>
