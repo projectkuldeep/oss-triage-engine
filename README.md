@@ -8,6 +8,8 @@ A live triage system for open-source repositories. It pulls real data from the *
 - **Draft:** Slack nudges, contributor check-in comments and bug escalation briefs, filled with exact metrics, UTC timestamps and links
 - **Human-in-the-loop:** inspect, tune thresholds live, edit, then **Approve & Send** (real webhook) / **Snooze** / **Override**
 
+**Live app:** https://assin-delta.vercel.app · **Repo:** https://github.com/projectkuldeep/oss-triage-engine
+
 No runtime LLM is used. Everything is plain TypeScript in [`lib/engine.ts`](lib/engine.ts).
 
 See **[ARCHITECTURE.md](ARCHITECTURE.md)** for the system diagram, pipeline, signal formulas, edge cases, control design, trade-offs and next steps.
